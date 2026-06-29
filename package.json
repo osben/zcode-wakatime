@@ -1,0 +1,39 @@
+{
+  "name": "zcode-wakatime",
+  "version": "0.1.0",
+  "description": "Experimental WakaTime hook for ZCode.",
+  "license": "BSD-3-Clause",
+  "author": "zcode-wakatime contributors",
+  "keywords": [
+    "zcode",
+    "wakatime",
+    "time-tracking",
+    "ai-coding",
+    "hooks"
+  ],
+  "bin": {
+    "zcode-wakatime": "bin/zcode-wakatime.js"
+  },
+  "files": [
+    "bin/",
+    "commands/",
+    "skills/",
+    "scripts/",
+    "examples/",
+    "test/",
+    ".zcode-plugin/plugin.json",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "check": "node --check bin/zcode-wakatime.js && node --check test/zcode-wakatime.test.js && node --check scripts/smoke.js",
+    "test": "node --test",
+    "smoke:dry-run": "node scripts/smoke.js dry-run",
+    "smoke:send": "node scripts/smoke.js send"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

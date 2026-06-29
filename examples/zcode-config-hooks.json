@@ -1,0 +1,25 @@
+{
+  "hooks": {
+    "enabled": true,
+    "timeoutMs": 15000,
+    "maxOutputBytes": 32768,
+    "events": {
+      "Stop": [
+        {
+          "hooks": [
+            {
+              "type": "process",
+              "command": "/absolute/path/to/node",
+              "args": [
+                "/absolute/path/to/zcode-wakatime/bin/zcode-wakatime.js",
+                "--mode",
+                "send"
+              ],
+              "timeoutMs": 15000
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
