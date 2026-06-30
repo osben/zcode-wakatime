@@ -17,10 +17,11 @@
   "files": [
     "bin/",
     "commands/",
-    "skills/",
+    "hooks/",
     "scripts/",
     "examples/",
     "test/",
+    "docs/",
     ".zcode-plugin/plugin.json",
     "README.md",
     "LICENSE",

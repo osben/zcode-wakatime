@@ -250,6 +250,68 @@ test("logs do not include env secrets or raw response previews", async () => {
   assert.equal(result.code, 0);
   assert.equal(result.logText.includes(secret), false);
   assert.equal(result.records[0].responsePreviewBytes, Buffer.byteLength(secret));
+  // Without debug, no raw payload or CLI output is captured.
+  assert.equal(result.records[0].rawPayload, undefined);
+  assert.equal(result.records[0].cliStdout, undefined);
+  assert.equal(result.records[0].cliStderr, undefined);
+});
+
+test("debug is off by default and does not leak the raw payload", () => {
+  assert.equal(zcodeWakatime.isDebugEnv({}), false);
+  assert.equal(zcodeWakatime.isDebugEnv({ ZCODE_WAKATIME_DEBUG: "" }), false);
+  assert.equal(zcodeWakatime.isDebugEnv({ ZCODE_WAKATIME_DEBUG: "0" }), false);
+  assert.equal(zcodeWakatime.isDebugEnv({ ZCODE_WAKATIME_DEBUG: "false" }), false);
+
+  const record = zcodeWakatime.buildLogRecord({
+    mode: "dry-run",
+    parseResult: { value: { hookEventName: "Stop", responsePreview: "secret" }, error: null },
+    input: { hookEventName: "Stop", responsePreview: "secret" },
+    event: "Stop",
+    candidates: [],
+    executed: undefined,
+    debug: false,
+  });
+  assert.equal(record.rawPayload, undefined);
+  assert.equal(record.cliStdout, undefined);
+});
+
+test("debug on captures raw payload and CLI stdout/stderr", async () => {
+  const dir = tempDir("debug");
+  const fakeCli = path.join(dir, "wakatime-cli");
+  writeExecutable(
+    fakeCli,
+    "#!/bin/sh\necho 'wakatime-stdout-marker'\necho 'wakatime-stderr-marker' 1>&2\nexit 0\n",
+  );
+
+  const result = await runCli({
+    args: ["--mode", "send"],
+    input: JSON.stringify({
+      hookEventName: "Stop",
+      cwd: dir,
+      sessionId: "debug-session",
+      responsePreview: "debug-preview-text",
+    }),
+    env: { WAKATIME_CLI: fakeCli, ZCODE_WAKATIME_DEBUG: "1" },
+  });
+
+  assert.equal(result.code, 0);
+  assert.equal(zcodeWakatime.isDebugEnv({ ZCODE_WAKATIME_DEBUG: "1" }), true);
+
+  const record = result.records[0];
+  // raw payload is captured in full.
+  assert.deepEqual(record.rawPayload, {
+    hookEventName: "Stop",
+    cwd: dir,
+    sessionId: "debug-session",
+    responsePreview: "debug-preview-text",
+  });
+  // CLI stdout/stderr are surfaced and lifted out of executed.result.
+  assert.equal(record.cliStdout.includes("wakatime-stdout-marker"), true);
+  assert.equal(record.cliStderr.includes("wakatime-stderr-marker"), true);
+  assert.equal(record.executed.result.stdout, undefined);
+  assert.equal(record.executed.result.stderr, undefined);
+  // --verbose is added to candidates when debugging.
+  assert.equal(record.candidates.some((c) => c.args.includes("--verbose")), true);
 });
 
 test("note generation covers no-candidate send mode", () => {

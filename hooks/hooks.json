@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/zcode-wakatime.js\" --mode send",
+            "timeoutMs": 15000
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -9,6 +9,12 @@ const VERSION = "0.1.0";
 const DIRECT_HEARTBEAT_KIND = "direct-ai-coding-heartbeat";
 const DEFAULT_SEND_TIMEOUT_MS = 12000;
 const DEFAULT_HOOK_TIMEOUT_MS = 15000;
+const DEBUG_CAPTURE_LIMIT_BYTES = 8192;
+
+function isDebugEnv(env = process.env) {
+  const value = String(env.ZCODE_WAKATIME_DEBUG ?? "").trim().toLowerCase();
+  return value === "1" || value === "true" || value === "yes" || value === "on";
+}
 
 function readArg(name, args = process.argv.slice(2)) {
   const idx = args.indexOf(name);
@@ -171,8 +177,10 @@ function resolveWakatimeCli(options = {}) {
 
 function buildCandidates(input, options = {}) {
   const cwd = input?.cwd || process.cwd();
-  const plugin = buildPluginString(options.env || process.env);
+  const env = options.env || process.env;
+  const plugin = buildPluginString(env);
   const wakatimeCli = options.wakatimeCli || resolveWakatimeCli(options);
+  const debug = options.debug ?? isDebugEnv(env);
 
   const commandFields = {
     command: wakatimeCli.command,
@@ -180,11 +188,13 @@ function buildCandidates(input, options = {}) {
     commandFound: wakatimeCli.found,
   };
 
+  const extraArgs = debug ? ["--verbose"] : [];
+
   return [
     {
       kind: "sync-ai-activity",
       ...commandFields,
-      args: ["--sync-ai-activity", "--plugin", plugin, "--project-folder", cwd],
+      args: ["--sync-ai-activity", "--plugin", plugin, "--project-folder", cwd, ...extraArgs],
     },
     {
       kind: DIRECT_HEARTBEAT_KIND,
@@ -202,6 +212,7 @@ function buildCandidates(input, options = {}) {
         cwd,
         "--alternate-project",
         projectNameFromCwd(cwd) || "ZCode",
+        ...extraArgs,
       ],
     },
   ];
@@ -218,6 +229,7 @@ function executableCandidateFrom(candidates) {
 
 function runCommand(command, args, options = {}) {
   const timeoutMs = Number(options.timeoutMs || DEFAULT_SEND_TIMEOUT_MS);
+  const capture = Boolean(options.capture);
   const started = Date.now();
   return new Promise((resolve) => {
     const child = spawn(command, args, {
@@ -228,6 +240,8 @@ function runCommand(command, args, options = {}) {
 
     let stdoutBytes = 0;
     let stderrBytes = 0;
+    let stdoutText = "";
+    let stderrText = "";
     let settled = false;
     let timer = null;
     const finish = (result) => {
@@ -249,9 +263,15 @@ function runCommand(command, args, options = {}) {
 
     child.stdout.on("data", (chunk) => {
       stdoutBytes += chunk.length;
+      if (capture && stdoutText.length < DEBUG_CAPTURE_LIMIT_BYTES) {
+        stdoutText += chunk.toString("utf8").slice(0, DEBUG_CAPTURE_LIMIT_BYTES - stdoutText.length);
+      }
     });
     child.stderr.on("data", (chunk) => {
       stderrBytes += chunk.length;
+      if (capture && stderrText.length < DEBUG_CAPTURE_LIMIT_BYTES) {
+        stderrText += chunk.toString("utf8").slice(0, DEBUG_CAPTURE_LIMIT_BYTES - stderrText.length);
+      }
     });
     child.on("error", (error) => {
       finish({
@@ -260,6 +280,7 @@ function runCommand(command, args, options = {}) {
         durationMs: Date.now() - started,
         stdoutBytes,
         stderrBytes,
+        ...(capture ? { stdout: stdoutText, stderr: stderrText } : {}),
       });
     });
     child.on("close", (code, signal) => {
@@ -270,6 +291,7 @@ function runCommand(command, args, options = {}) {
         durationMs: Date.now() - started,
         stdoutBytes,
         stderrBytes,
+        ...(capture ? { stdout: stdoutText, stderr: stderrText } : {}),
         timedOut: signal === "SIGTERM" && Date.now() - started >= timeoutMs,
       });
     });
@@ -308,10 +330,10 @@ function buildNote({ mode, event, candidates, executed, parseError }) {
   return `Executed ${executed.kind}; wakatime-cli returned a failure result.`;
 }
 
-function buildLogRecord({ mode, parseResult, input, event, candidates, executed }) {
+function buildLogRecord({ mode, parseResult, input, event, candidates, executed, debug }) {
   const cwd = input?.cwd || process.cwd();
   const parseError = parseResult.error ? "malformed-json" : undefined;
-  return {
+  const record = {
     ts: new Date().toISOString(),
     mode,
     event,
@@ -329,6 +351,22 @@ function buildLogRecord({ mode, parseResult, input, event, candidates, executed 
     executed,
     note: buildNote({ mode, event, candidates, executed, parseError }),
   };
+
+  if (debug) {
+    record.rawPayload = input ?? null;
+    if (executed?.result) {
+      if (typeof executed.result.stdout === "string") {
+        record.cliStdout = executed.result.stdout;
+        delete executed.result.stdout;
+      }
+      if (typeof executed.result.stderr === "string") {
+        record.cliStderr = executed.result.stderr;
+        delete executed.result.stderr;
+      }
+    }
+  }
+
+  return record;
 }
 
 function appendJsonLine(filePath, record) {
@@ -340,11 +378,13 @@ async function runHook(args = process.argv.slice(2), env = process.env) {
   const mode = readArg("--mode", args) || env.ZCODE_WAKATIME_MODE || "dry-run";
   const logPath = env.ZCODE_WAKATIME_LOG || defaultLogPath();
   const timeoutMs = Number(env.ZCODE_WAKATIME_SEND_TIMEOUT_MS || DEFAULT_SEND_TIMEOUT_MS);
+  const debug = isDebugEnv(env);
   const stdinText = await readStdin();
   const parseResult = parseJsonMaybe(stdinText);
   const input = parseResult.value;
   const event = eventFromInput(input);
-  const candidates = event === "Stop" && !parseResult.error ? buildCandidates(input, { env }) : [];
+  const candidates =
+    event === "Stop" && !parseResult.error ? buildCandidates(input, { env, debug }) : [];
   const executableCandidate = executableCandidateFrom(candidates);
   const executed =
     mode === "send" && executableCandidate
@@ -353,6 +393,7 @@ async function runHook(args = process.argv.slice(2), env = process.env) {
           result: await runCommand(executableCandidate.command, executableCandidate.args, {
             env,
             timeoutMs,
+            capture: debug,
           }),
         }
       : undefined;
@@ -366,6 +407,7 @@ async function runHook(args = process.argv.slice(2), env = process.env) {
       event,
       candidates,
       executed,
+      debug,
     }),
   );
 }
@@ -572,6 +614,7 @@ module.exports = {
   executableCandidateFrom,
   findOnPath,
   installHookConfig,
+  isDebugEnv,
   isZcodeWakatimeHook,
   parseJsonMaybe,
   platformBinaryName,

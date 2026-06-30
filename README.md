@@ -3,10 +3,10 @@
 A WakaTime hook for ZCode that records one `ai coding` app heartbeat when a
 ZCode turn finishes.
 
-`zcode-wakatime` reads a ZCode `Stop` hook payload from stdin and (in `send`
-mode) calls `wakatime-cli` directly. It ships as a ZCode plugin-root
-(`.zcode-plugin/plugin.json`, `commands/`, `skills/`) and a small cross-platform
-Node.js CLI.
+`zcode-wakatime` is a ZCode plugin. When enabled, it auto-registers a `Stop`
+hook that reads the ZCode turn payload and (in `send` mode) calls `wakatime-cli`
+directly. It ships as a small cross-platform Node.js CLI plus slash commands for
+manual install/uninstall.
 
 > **Status:** experimental alpha. Local install + hook are exercised and tested
 > end-to-end; the external ZCode **marketplace** source format is not yet
@@ -14,48 +14,45 @@ Node.js CLI.
 
 ---
 
-## Quick start
+## Quick start (as a ZCode plugin)
 
 ```sh
-# 1. prerequisites: Node.js 18+ and wakatime-cli on PATH (or via WAKATIME_CLI)
+# 1. prerequisites: Node.js 18+ and wakatime-cli on PATH
 wakatime-cli --version
 
-# 2. install the hook into ~/.zcode/cli/config.json (send mode)
-zcode-wakatime --install --mode send
+# 2. point ZCode at this checkout and enable the plugin
+#    add to ~/.zcode/cli/config.json:
+#      "plugins": {
+#        "dirs": ["<absolute/path/to/zcode-wakatime>"],
+#        "enabledPlugins": { "zcode-wakatime@local": true }
+#      }
+```
 
-# 3. use ZCode normally; then inspect the latest audit record
+Restart ZCode. The `Stop` hook registers itself from `hooks/hooks.json` — no
+manual hook wiring is needed. Finish a turn, then inspect the audit log:
+
+```sh
 tail -n 1 ~/.zcode/cli/log/zcode-wakatime.jsonl
 ```
 
-Preview the install without writing anything:
+To remove the plugin later, disable it in `enabledPlugins` (or remove the entry
+from `dirs`) and restart ZCode.
+
+> Want to verify exactly what reaches WakaTime before relying on it? See
+> [`docs/verification.md`](docs/verification.md).
+
+### Alternative: CLI install (no plugin loader)
+
+If you prefer not to use the plugin loader, install the hook manually into
+`~/.zcode/cli/config.json`:
 
 ```sh
-zcode-wakatime --install --mode send --dry-run
-```
-
-To remove the hook later:
-
-```sh
-zcode-wakatime --uninstall
-```
-
-> If `zcode-wakatime` is not on PATH yet, run the script directly:
-> `node bin/zcode-wakatime.js --install --mode send`
-
-### From a checkout
-
-```sh
-git clone <this-repo>
-cd zcode-wakatime
-npm install -g .          # puts `zcode-wakatime` on PATH
+npm install -g .           # or: node bin/zcode-wakatime.js ...
 zcode-wakatime --install --mode send
+zcode-wakatime --uninstall # to remove later
 ```
 
-Or skip the global install and call the script directly:
-
-```sh
-node bin/zcode-wakatime.js --install --mode send
-```
+See [Install / uninstall (CLI)](#install--uninstall-cli) below.
 
 ---
 
@@ -65,8 +62,7 @@ node bin/zcode-wakatime.js --install --mode send
 2. `zcode-wakatime` reads that payload from stdin.
 3. In `send` mode it runs `wakatime-cli` with a direct `ai coding` app
    heartbeat.
-4. In `dry-run` mode (the default) it writes an audit record only, without
-   calling `wakatime-cli`.
+4. In `dry-run` mode (the default for the CLI) it writes an audit record only.
 5. Every run appends a metadata-only JSONL audit record to the log.
 
 ## Requirements
@@ -82,9 +78,19 @@ exercises all three. On Windows, `wakatime-cli` is resolved as
 `wakatime-cli.exe` then `wakatime-cli`, and the hook spawns it with
 `shell: false` so `.exe` detection does not rely on a shell.
 
-## Install / uninstall
+## ZCode commands
 
-The installer reads and writes `~/.zcode/cli/config.json` (override with
+This plugin ships two slash commands (for the manual/CLI install path):
+
+- `/install-wakatime` — install the Stop hook into `~/.zcode/cli/config.json`.
+- `/uninstall-wakatime` — remove the Stop hook.
+
+When installed as a plugin (Quick start above), the hook is auto-registered and
+these commands are only needed for the CLI fallback.
+
+## Install / uninstall (CLI)
+
+The CLI installer reads and writes `~/.zcode/cli/config.json` (override with
 `--config <path>` or `ZCODE_CONFIG`). It:
 
 - removes any existing `zcode-wakatime` hook first (so repeated installs never
@@ -111,13 +117,6 @@ Install flags:
 
 The manual config shape is in [`examples/zcode-config-hooks.json`](examples/zcode-config-hooks.json).
 
-## ZCode commands
-
-This plugin ships two ZCode slash commands:
-
-- `/install-wakatime` — install the Stop hook.
-- `/uninstall-wakatime` — remove the Stop hook.
-
 ## Configuration
 
 Environment variables:
@@ -127,6 +126,7 @@ Environment variables:
 | `ZCODE_WAKATIME_MODE` | `dry-run` or `send`. |
 | `ZCODE_WAKATIME_LOG` | JSONL audit log path. |
 | `ZCODE_WAKATIME_SEND_TIMEOUT_MS` | timeout for `wakatime-cli` in send mode. |
+| `ZCODE_WAKATIME_DEBUG` | `1` enables raw payload + `wakatime-cli` output in the audit log (off by default). See `docs/verification.md`. |
 | `WAKATIME_CLI` | explicit path to `wakatime-cli`. |
 | `ZCODE_CONFIG` | default config path for install/uninstall. |
 
@@ -171,7 +171,9 @@ preview byte count, stdout/stderr byte counts, exit code, signal, timeout, and
 error metadata, plus a note explaining whether a command was executed.
 
 Audit logs do **not** store raw prompts, raw responses, stdout, stderr, API
-keys, or environment dumps.
+keys, or environment dumps — **unless** `ZCODE_WAKATIME_DEBUG=1` is set, in which
+case the raw payload and CLI output are captured for verification (see
+`docs/verification.md`).
 
 ## Verify
 
@@ -196,8 +198,8 @@ tail -n 1 ~/.zcode/cli/log/zcode-wakatime.jsonl
 
 No audit record after a turn?
 
-- Confirm the hook is present under `hooks.events.Stop` in
-  `~/.zcode/cli/config.json` and that `hooks.enabled` is `true`.
+- Confirm the plugin is enabled in `~/.zcode/cli/config.json` and `hooks.enabled`
+  is `true`.
 - Try dry-run first: `zcode-wakatime --install --mode dry-run`.
 - If `wakatime-cli` is missing, install/configure it or set `WAKATIME_CLI`.
 
@@ -208,13 +210,6 @@ printf '{"hookEventName":"Stop","cwd":"%s"}' "$PWD" \
   | WAKATIME_CLI=/usr/bin/true ZCODE_WAKATIME_LOG=/tmp/zcode-wakatime.jsonl \
     node bin/zcode-wakatime.js --mode send
 ```
-
-## Plugin-root note
-
-This repository is a ZCode plugin-root (`.zcode-plugin/plugin.json`) and ships
-`commands/` and `skills/`. It can be loaded locally via the `plugins.dirs` array
-in `~/.zcode/cli/config.json`. The external ZCode marketplace source format is
-not yet confirmed, so marketplace-native install is not claimed here.
 
 ## License
 

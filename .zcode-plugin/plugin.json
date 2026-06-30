@@ -2,6 +2,9 @@
   "name": "zcode-wakatime",
   "version": "0.1.0",
   "description": "WakaTime activity hook for ZCode. Records one ai-coding heartbeat per finished ZCode turn.",
-  "commands": "commands",
-  "skills": "skills"
+  "author": {
+    "name": "zcode-wakatime contributors"
+  },
+  "license": "BSD-3-Clause",
+  "commands": "commands"
 }
