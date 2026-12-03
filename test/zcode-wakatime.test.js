@@ -477,3 +477,16 @@ test("end-to-end: uninstall removes the hook and leaves unrelated config intact"
     "unrelated hook must survive",
   );
 });
+
+test("plugin Stop hook runs in the background so the turn does not wait for wakatime-cli", () => {
+  // wakatime-cli heartbeats took a median of ~5 s (p90 12 s, the send timeout); a foreground
+  // Stop hook held every ZCode turn open for that long.
+  const manifest = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "hooks", "hooks.json"), "utf8"),
+  );
+  const stopHooks = manifest.hooks.Stop.flatMap((entry) => entry.hooks || []);
+  assert.equal(stopHooks.length, 1);
+  // ZCode (Node and Rust) honors `async` on command hooks only.
+  assert.equal(stopHooks[0].type, "command");
+  assert.equal(stopHooks[0].async, true);
+});

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The plugin `Stop` hook now runs in the background (`"async": true`). A wakatime-cli heartbeat took about 5 s (up to the 12 s send timeout), and the foreground hook held every ZCode turn open for that long.
+
 ## 0.1.0 - 2026-06-29
 
 - Added safe ZCode hook install and uninstall commands.
